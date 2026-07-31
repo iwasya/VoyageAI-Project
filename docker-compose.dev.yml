@@ -1,0 +1,110 @@
+version: '3.8'
+
+services:
+  # Development API with hot-reload
+  api:
+    build:
+      context: backend
+      dockerfile: Dockerfile.dev
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./backend:/app
+      - /app/node_modules
+    environment:
+      - APP_ENV=development
+      - DB_HOST=db
+      - REDIS_HOST=redis
+      - DEBUG=true
+      - LOG_LEVEL=debug
+      - OPENAI_API_KEY=${OPENAI_API_KEY}
+      - GOOGLE_MAPS_API_KEY=${GOOGLE_MAPS_API_KEY}
+      - OPENWEATHER_API_KEY=${OPENWEATHER_API_KEY}
+    depends_on:
+      - db
+      - redis
+    command: php artisan serve --host=0.0.0.0 --port=8000
+
+  # Development Frontend with hot-reload
+  frontend:
+    build:
+      context: frontend
+      dockerfile: Dockerfile.dev
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules
+    environment:
+      - NODE_ENV=development
+      - NEXT_PUBLIC_API_URL=http://api:8000
+      - NEXT_PUBLIC_APPSENTRY_DSN=${APPSENTRY_DSN}
+      - VITE_SEGMENT_ID=${SEGMENT_ID}
+    depends_on:
+      - api
+    command: npm run dev
+
+  # Database (development)
+  db:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_DB: voyageai_dev
+      POSTGRES_USER: voyage_dev_user
+      POSTGRES_PASSWORD: dev_password_dev
+    volumes:
+      - pg_data_dev:/var/lib/postgresql/data
+      - ./backend/database/migrations:/docker-entrypoint-initdb.d
+    ports:
+      - "5432:5432"
+    command: postgres -c max_connections=1000 -c shared_buffers=512MB
+
+  # Redis Cache
+  redis:
+    image: redis:7-alpine
+    command: redis-server --appendonly yes --maxmemory 512mb --maxmemory-policy allkeys-lru
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+
+  # RabbitMQ for message queueing
+  rabbitmq:
+    image: rabbitmq:3-management
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+
+  # Prometheus for metrics collection
+  prometheus:
+    image: prom/prometheus:v2.40.0
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./monitoring/prometheus-dev.yml:/etc/prometheus/prometheus.yml
+    networks:
+      - dev-voyage-network
+
+  # Grafana for visualization
+  grafana:
+    image: grafana/grafana:10.0.0
+    ports:
+      - "3001:3000"
+    environment:
+      - GF_SECURITY_ADMIN_PASSWORD=dev_admin_password
+      - GF_AUTH_DISABLE_LOGIN_BUTTON=true
+    volumes:
+      - grafana_data:/var/lib/grafana
+    depends_on:
+      - prometheus
+
+volumes:
+  pg_data_dev:
+  redis_data:
+  rabbitmq_data:
+  grafana_data:
+
+networks:
+  dev-voyage-network:
+    driver: bridge

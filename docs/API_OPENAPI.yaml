@@ -1,0 +1,637 @@
+openapi: 3.0.3
+info:
+  title: VoyageAI Smart Travel Planner API
+  description: Enterprise-grade travel planning platform with AI capabilities
+  version: 2.0.0
+  contact:
+    name: VoyageAI Team
+    email: api@voyageai.com
+servers:
+  - url: https://api.voyageai.com/v2
+    description: Production server
+  - url: http://localhost:8000
+    description: Local development server
+security:
+  - BearerAuth: []
+tags:
+  - name: Authentication
+    description: User authentication and session management
+  - name: Trips
+    description: Create, manage, and view travel itineraries
+  - name: AI Assistant
+    description: AI-powered itinerary generation and chat assistance
+  - name: Expenses
+    description: Track trip expenses
+  - name: Weather
+    description: Get weather forecasts for destinations
+  - name: Maps
+    description: Location-based recommendations
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    User:
+      type: object
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        email:
+          type: string
+          format: email
+    Trip:
+      type: object
+      properties:
+        id:
+          type: integer
+        destination:
+          type: string
+        budget:
+          type: number
+          format: float
+        duration:
+          type: integer
+        start_date:
+          type: string
+          format: date
+        end_date:
+          type: string
+          format: date
+        status:
+          type: string
+          enum: [planning, generated, completed]
+    Expense:
+      type: object
+      properties:
+        id:
+          type: integer
+        category:
+          type: string
+        amount:
+          type: number
+          format: float
+        date:
+          type: string
+          format: date
+    Itinerary:
+      type: object
+      properties:
+        days:
+          type: array
+          items:
+            $ref: '#/components/schemas/ItineraryDay'
+    ItineraryDay:
+      type: object
+      properties:
+        day_number:
+          type: integer
+        activities:
+          type: array
+          items:
+            $ref: '#/components/schemas/Activity'
+    Activity:
+      type: object
+      properties:
+        title:
+          type: string
+        location:
+          type: string
+        start_time:
+          type: string
+          format: time
+        end_time:
+          type: string
+          format: time
+        category:
+          type: string
+    WeatherResponse:
+      type: object
+      properties:
+        city:
+          type: string
+        temperature:
+          type: number
+        unit:
+          type: string
+        description:
+          type: string
+        humidity:
+          type: integer
+        wind_speed:
+          type: number
+
+paths:
+  /auth/register:
+    post:
+      summary: Register a new user
+      tags:
+        - Authentication
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                email:
+                  type: string
+                  format: email
+                password:
+                  type: string
+                password_confirmation:
+                  type: string
+      responses:
+        '201':
+          description: User registered successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthResponse'
+        '422':
+          description: Validation errors
+  /auth/login:
+    post:
+      summary: Authenticate user and get access token
+      tags:
+        - Authentication
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                email:
+                  type: string
+                  format: email
+                password:
+                  type: string
+      responses:
+        '200':
+          description: Login successful
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthResponse'
+        '401':
+          description: Invalid credentials
+  /auth/logout:
+    post:
+      summary: Logout user and invalidate token
+      tags:
+        - Authentication
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Logged out successfully
+
+  /trips:
+    get:
+      summary: Get all trips for authenticated user
+      tags:
+        - Trips
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [planning, generated, completed]
+      responses:
+        '200':
+          description: List of trips
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Trip'
+    post:
+      summary: Create a new trip
+      tags:
+        - Trips
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TripCreateRequest'
+      responses:
+        '201':
+          description: Trip created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Trip'
+        '422':
+          description: Validation errors
+
+  /trips/{id}:
+    get:
+      summary: Get trip details by ID
+      tags:
+        - Trips
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Trip details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TripWithDetails'
+        '404':
+          description: Trip not found
+    put:
+      summary: Update trip details
+      tags:
+        - Trips
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TripUpdateRequest'
+      responses:
+        '200':
+          description: Trip updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Trip'
+        '404':
+          description: Trip not found
+    delete:
+      summary: Delete a trip
+      tags:
+        - Trips
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Trip deleted
+  /trips/{id}/itinerary:
+    post:
+      summary: Generate AI-powered itinerary for trip
+      tags:
+        - Trips
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                interests:
+                  type: array
+                  items:
+                    type: string
+      responses:
+        '202':
+          description: Itinerary generation accepted (async)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  trip_id:
+                    type: integer
+        '404':
+          description: Trip not found
+
+  /expenses:
+    post:
+      summary: Add expense to a trip
+      tags:
+        - Expenses
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExpenseCreate'
+      responses:
+        '201':
+          description: Expense added
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Expense'
+
+  /expenses/{trip_id}:
+    get:
+      summary: Get expenses summary for trip
+      tags:
+        - Expenses
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: trip_id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Expense summary
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExpenseSummary'
+
+  /weather:
+    get:
+      summary: Get weather forecast for destination
+      tags:
+        - Weather
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: location
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Weather forecast
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WeatherResponse'
+  /maps:
+    get:
+      summary: Get nearby places recommendation
+      tags:
+        - Maps
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: location
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: type
+          in: query
+          schema:
+            type: string
+            enum: [restaurant, hotel, attraction, natural]
+      responses:
+        '200':
+          description: Place recommendations
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/LocationRecommendation'
+
+  /ai/chat:
+    post:
+      summary: Chat with AI assistant
+      tags:
+        - AI Assistant
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AIChatRequest'
+      responses:
+        '200':
+          description: AI response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AIChatResponse'
+  /ai/translate:
+    post:
+      summary: Translate text to another language
+      tags:
+        - AI Assistant
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AITranslateRequest'
+      responses:
+        '200':
+          description: Translated text
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AITranslateResponse'
+
+types:
+  AuthResponse:
+    type: object
+    properties:
+      token:
+        type: string
+      type:
+        type: string
+      user:
+        $ref: '#/components/schemas/User'
+  TripCreateRequest:
+    type: object
+    required: [destination, budget, duration, start_date, end_date]
+    properties:
+      destination:
+        type: string
+        maxLength: 255
+      budget:
+        type: number
+        minimum: 10
+      duration:
+        type: integer
+        minimum: 1
+        maximum: 365
+      start_date:
+        type: string
+        format: date
+      end_date:
+        type: string
+        format: date
+      interests:
+        type: array
+        items:
+          type: string
+  TripUpdateRequest:
+    type: object
+    properties:
+      destination:
+        type: string
+        maxLength: 255
+      budget:
+        type: number
+      duration:
+        type: integer
+      start_date:
+        type: string
+        format: date
+      end_date:
+        type: string
+        format: date
+      interests:
+        type: array
+        items:
+          type: string
+  TripWithDetails:
+    allOf:
+      - $ref: '#/components/schemas/Trip'
+      - type: object
+        properties:
+          itinerary_days:
+            type: array
+            items:
+              $ref: '#/components/schemas/ItineraryDay'
+          expenses:
+            type: array
+            items:
+              $ref: '#/components/schemas/Expense'
+          total_expenses:
+            type: number
+          budget_remaining:
+            type: number
+  ExpenseCreate:
+    type: object
+    required: [trip_id, category, amount]
+    properties:
+      trip_id:
+        type: integer
+      category:
+        type: string
+      amount:
+        type: number
+        minimum: 0.01
+      date:
+        type: string
+        format: date
+      description:
+        type: string
+        maxLength: 255
+  ExpenseSummary:
+    type: object
+    properties:
+      total_spent:
+        type: number
+      budget:
+        type: number
+      remaining:
+        type: number
+      categories:
+        type: array
+        items:
+          type: object
+          properties:
+            name:
+              type: string
+            total:
+              type: number
+  LocationRecommendation:
+    type: object
+    properties:
+      name:
+        type: string
+      address:
+        type: string
+      rating:
+        type: number
+      category:
+        type: string
+      distance_km:
+        type: number
+      coordinates:
+        type: object
+        properties:
+          lat:
+            type: number
+          lng:
+            type: number
+  AIChatRequest:
+    type: object
+    required: [message]
+    properties:
+      message:
+        type: string
+        maxLength: 1000
+      conversation_id:
+        type: string
+  AIChatResponse:
+    type: object
+    properties:
+      response:
+        type: string
+      conversation_id:
+        type: string
+  AITranslateRequest:
+    type: object
+    required: [text, source_lang, target_lang]
+    properties:
+      text:
+        type: string
+        maxLength: 500
+      source_lang:
+        type: string
+        default: en
+      target_lang:
+        type: string
+        default: en
+  AITranslateResponse:
+    type: object
+    properties:
+      translated_text:
+        type: string
+      source_lang:
+        type: string
+      target_lang:
+        type: string

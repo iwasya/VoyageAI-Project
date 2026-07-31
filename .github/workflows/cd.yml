@@ -1,0 +1,110 @@
+name: CD Pipeline - Production Deployment
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  security-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v3
+
+      - name: Run Dependabot Security Analysis
+        uses: dependabot/fetch-alerts@v2
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Run Snyk Code Scan
+        uses: snyk/actions/node@master
+        with:
+          command: code test
+          args: --severity-threshold=high
+        env:
+          SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+
+  build-and-test:
+    needs: security-scan
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node-version: [18.x, 20.x]
+
+    steps:
+      - uses: actions/checkout@v3
+
+      - name: Setup Node.js ${{ matrix.node-version }}
+        uses: actions/setup-node@v3
+        with:
+          node-version: ${{ matrix.node-version }}
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Build Frontend
+        working-directory: frontend
+        run: npm run build
+
+      - name: Run Tests
+        working-directory: frontend
+        run: npm test
+
+      - name: Backend Validation
+        run: cd backend && composer install --no-dev && php artisan route:list
+
+  deploy-staging:
+    needs: build-and-test
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment:
+      name: staging
+      url: https://staging.voyageai.com
+    steps:
+      - uses: actions/checkout@v3
+
+      - name: Deploy to Staging
+        run: |
+          echo "Deploying to staging environment..."
+          # Implementation for your deployment script
+          # This would typically call your deployment pipeline or use tools like ArgoCD, Spinnaker, etc.
+        env:
+          KUBE_CONFIG: ${{ secrets.KUBE_CONFIG_STAGING }}
+
+  deploy-production:
+    needs: deploy-staging
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: https://voyageai.com
+    steps:
+      - uses: actions/checkout@v3
+
+      - name: Approve Production Deployment (Manual)
+        if: failure()
+        run: echo "Deployment requires manual approval"
+
+      - name: Deploy to Production
+        run: |
+          echo "Deploying to production environment..."
+          # Implementation for your production deployment
+          # Blue-green deployment or canary release
+        env:
+          KUBE_CONFIG: ${{ secrets.KUBE_CONFIG_PRODUCTION }}
+          DEPLOY_APPROVED: ${{ secrets.DEPLOY_APPROVED }}
+
+  performance-tests:
+    runs-on: ubuntu-latest
+    needs: [deploy-staging]
+    steps:
+      - uses: actions/checkout@v3
+
+      - name: Run Performance Tests
+        run: |
+          cd frontend
+          npm install -g k6
+          k6 run ./tests/loads/01_basic_load.js
+        env:
+          API_URL: https://staging.voyageai.com

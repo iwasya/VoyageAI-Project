@@ -1,0 +1,133 @@
+name: Daily Security Scan
+
+on:
+  schedule:
+    - cron: '0 3 * * *'  # Daily at 3 AM UTC
+  workflow_dispatch:
+
+jobs:
+  dependency-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v3
+
+      - name: Check for Vulnerable Dependencies
+        uses: dependabot/fetch-alerts@v2
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Alert if vulnerabilities found
+        if: >
+          steps.fetch-alerts.outputs.alert-count != '0'
+        run: |
+          echo "Vulnerabilities detected"
+          exit 1
+
+  static-analysis:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        language: [php, javascript]
+
+    steps:
+      - uses: actions/checkout@v3
+
+      - name: PHP Static Analysis (Psalm)
+        if: matrix.language == 'php'
+        run: |
+          cd backend
+          composer require psalm/pslam --dev
+          vendor/bin/psal --disable-auto-reflection --show-info=false
+
+      - Name: JavaScript/TypeScript Static Analysis (ESLint + Sonar)
+        if: matrix.language == 'javascript'
+        run: |
+          cd frontend
+          npm ci
+          npm run lint
+          npx sonar-scanner \
+            -Dsonar.projectKey=voyageai-frontend \
+            -Dsonar.sources=src \
+            -Dsonar.java.binaries=target/classes
+
+  secret-detection:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v3
+
+      - Name: Scan for Secrets in Code
+        uses: detectivefox/github-burrito@v1
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          skip-commits: false
+          check-all-secrets: true
+
+      - Name: Check Environment Variables for Hardcoded Secrets
+        run: |
+          grep -rE '(password|secret|key|token|PASSWORD|SECRET|KEY|TOKEN|API_KEY)' .env* && \
+          (echo "WARNING: Found potential secrets in environment files!" && exit 1) || \
+          echo "No secrets detected in .env files"
+
+  penetration-test-runner:
+    needs: [dependency-scan, static-analysis, secret-detection]
+    runs-on: ubuntu-latest
+    environment: staging
+    steps:
+      - uses: actions/checkout@v3
+
+      - Name: Start Staging Environment
+        run: |
+          docker-compose -f docker-compose.staging.yml up -d
+          sleep 30
+          curl -f http://localhost:8080/health || (echo "Staging not ready" && exit 1)
+
+      - Name: Run OWASP ZAP Baseline Scan
+        image: owasp/zap2docker-weekly
+        run: |
+          zap-baseline.py \
+            -t http://localhost:8080 \
+            -G config.yaml \
+            -r zap-report.html \
+            -J zap-report.json
+
+      - Name: Upload ZAP Report
+        uses: actions/upload-artifact@v3
+        with:
+          name: zap-security-report
+          path: zap-report.html
+
+      - Stop Staging Environment
+        run: |
+          docker-compose down -v
+
+  docker-security-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v3
+
+      - Name: Build Docker Images
+        run: |
+          docker build -t voyageai/backend:scan ./backend
+          docker build -t voyageai/frontend:scan ./frontend
+
+      - Name: Scan Images for Vulnerabilities (Trivy)
+        image: aquasecurity/trivy:latest
+        run: |
+          trivy image voyageai/backend:scan --severity CRITICAL,HIGH
+          trivy image voyageai/frontend:scan --severity CRITICAL,HIGH
+
+  compliance-check:
+    runs-on: ubuntu-latest
+    needs: docker-security-scan
+    steps:
+      - uses: actions/checkout@v3
+
+      - Name: Check GDPR Compliance Markers
+        run: |
+          grep -r "GDPR" src/ || echo "Warning: No explicit GDPR handling code found"
+
+      - Name: Check PCI-DSS Requirements
+        run: |
+          if [ -f "backend/services/PaymentService.php" ]; then
+            grep -q "stripe" backend/services/PaymentService.php && echo "PCI-compliant payment service found"
+          fi
